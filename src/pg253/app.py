@@ -84,6 +84,10 @@ class App:
                              backup.database,
                              backup.dt)
                 self.remote.delete_backup(backup)
+                self.metrics.remove_backup(backup.database,
+                                           backup.dt,
+                                           backup.size,
+                                           backup.encrypted)
 
 
 def build_args():
