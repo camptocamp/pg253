@@ -132,11 +132,12 @@ class App:
             return
         try:
             for site in self.sites:
-                logging.info("[%s] Starting backup of site...", site.name)
+                logging.info("[%s] Starting backup of site '%s'...", site.name, site.name)
                 try:
                     site.run()
                 except Exception: # pylint: disable=broad-exception-caught
-                    logging.exception("[%s] Unexpected error during backup of site", site.name)
+                    logging.exception("[%s] Unexpected error during backup of site '%s'",
+                                      site.name, site.name)
         finally:
             self._lock.release()
 
