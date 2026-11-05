@@ -84,44 +84,49 @@ class Transfer: # pylint: disable=too-few-public-methods
             self.upload.target['Bucket'],
             self.upload.target['Key'])
 
-        with Popen(dump_cmd.split(), stdout=PIPE, stderr=PIPE) as cmd_exec:
-            s = StdErr(cmd_exec.stderr)
-            s.start()
+        try:
+            with Popen(dump_cmd.split(), stdout=PIPE, stderr=PIPE) as cmd_exec:
+                s = StdErr(cmd_exec.stderr)
+                s.start()
 
-            if self.encryption_passphrase != '':
-                gpg = GPG()
-                gpg.buffer_size = self.buffer_size
-                gpg.on_data = self.upload_data
-                gpg.encrypt_file(
-                    cmd_exec.stdout,
-                    recipients=[],
-                    passphrase=self.encryption_passphrase,
-                    symmetric=True)
-            else:
-                while data := cmd_exec.stdout.read(self.buffer_size):
-                    if len(data) == 0:
-                        break
-                    self.upload_data(bytes(data))
+                if self.encryption_passphrase != '':
+                    gpg = GPG()
+                    gpg.buffer_size = self.buffer_size
+                    gpg.on_data = self.upload_data
+                    gpg.encrypt_file(
+                        cmd_exec.stdout,
+                        recipients=[],
+                        passphrase=self.encryption_passphrase,
+                        symmetric=True)
+                else:
+                    while data := cmd_exec.stdout.read(self.buffer_size):
+                        if len(data) == 0:
+                            break
+                        self.upload_data(bytes(data))
 
-            # Wait for the end of pg_dump and of the stderr reader: reaching the
-            # end of stdout doesn't mean the process has already exited.
-            cmd_exec.wait()
-            s.join()
-            if self.upload.bytes_uploaded == 0 or cmd_exec.returncode != 0:
-                self.upload.abort()
-                raise RuntimeError(
-                    f"Error: no data transfered or error on pg_dump: {s.output}")
+                # Wait for the end of pg_dump and of the stderr reader: reaching the
+                # end of stdout doesn't mean the process has already exited.
+                cmd_exec.wait()
+                s.join()
+                if self.upload.bytes_uploaded == 0 or cmd_exec.returncode != 0:
+                    raise RuntimeError(
+                        f"Error: no data transfered or error on pg_dump: {s.output}")
 
             self.upload.complete()
-            self.metrics.add_backup(
-                    self.database,
-                    self.upload.start_time,
-                    self.upload.bytes_uploaded,
-                    encrypted)
-            backup_end = datetime.now()
-            self.metrics.set_backup_duration(
-                    self.database,
-                    backup_end.timestamp() - backup_start.timestamp())
-            self.metrics.refresh_metrics()
-            logging.info("Backup of database '%s' has been successfully uploaded.",
-                         self.database)
+        except Exception:
+            # Never leave an incomplete multipart upload on the object storage
+            self.upload.abort()
+            raise
+
+        self.metrics.add_backup(
+                self.database,
+                self.upload.start_time,
+                self.upload.bytes_uploaded,
+                encrypted)
+        backup_end = datetime.now()
+        self.metrics.set_backup_duration(
+                self.database,
+                backup_end.timestamp() - backup_start.timestamp())
+        self.metrics.refresh_metrics()
+        logging.info("Backup of database '%s' has been successfully uploaded.",
+                     self.database)
