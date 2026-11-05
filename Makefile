@@ -23,7 +23,7 @@ coverage:
 
 seed-dev-env:
 	docker compose up -d postgres
-	until docker compose exec postgres pg_isready; do sleep 1; done
+	until docker compose exec postgres pg_isready -h 127.0.0.1; do sleep 1; done
 	if ! docker compose exec postgres bash -c 'psql -lqt | cut -d \| -f 1 | grep -qw big'; then \
 	docker compose exec postgres bash -c 'psql -h 127.0.0.1 -U pguser < /seed.sql'; \
 	fi
