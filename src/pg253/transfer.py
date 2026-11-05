@@ -8,7 +8,7 @@ import logging
 from gnupg import GPG
 
 from pg253.utils import sizeof_fmt
-from pg253.remote import S3Remote, Upload
+from pg253.remote import S3Remote, Upload, Backup
 from pg253.metrics import Metrics
 
 
@@ -28,13 +28,15 @@ class StdErr(Thread):
 
 
 @dataclass
-class Transfer: # pylint: disable=too-few-public-methods
+class Transfer: # pylint: disable=too-few-public-methods,too-many-instance-attributes
     """ Coordinates the PostgreSQL dump and sending of the dump to S3. """
 
     metrics: Metrics
     buffer_size: int
     s3_remote: S3Remote
     encryption_passphrase: str
+    site: str
+    pg_env: dict
     upload: Upload = None
     database: str = ''
 
@@ -44,19 +46,20 @@ class Transfer: # pylint: disable=too-few-public-methods
         if len(chunk) == 0:
             return False
 
-        self.metrics.set_part(self.database, len(self.upload.parts))
+        self.metrics.set_part(self.site, self.database, len(self.upload.parts))
 
         # Retrieve data from input in the buffer
-        self.metrics.increment_read(self.database, len(chunk))
+        self.metrics.increment_read(self.site, self.database, len(chunk))
 
         # Push buffer to object storage
         self.upload.upload_part(chunk,
                           len(chunk),
                           self.buffer_size)
 
-        self.metrics.increment_write(self.database, len(chunk))
+        self.metrics.increment_write(self.site, self.database, len(chunk))
 
-        logging.info("Backup of database '%s': upload part %d, %s bytes written",
+        logging.info("[%s] Backup of database '%s': upload part %d, %s bytes written",
+            self.site,
             self.database,
             len(self.upload.parts),
             sizeof_fmt(self.upload.bytes_uploaded))
@@ -65,27 +68,27 @@ class Transfer: # pylint: disable=too-few-public-methods
 
 
     def backup_database(self, database, dump_cmd):
-        """ Execute a PostgreSQL dump and upload it in multiple parts to S3. """
+        """ Execute a PostgreSQL dump (dump_cmd is an argument list) and upload it
+        in multiple parts to S3. """
 
         self.database = database
         backup_start = datetime.now()
-        # Use compression level 1 to reduce CPU pressure, keep an acceptable
-        # transfer rate and reduce the size of backups to a minimum
         encrypted = self.encryption_passphrase != ''
         self.upload = self.s3_remote.start_upload(self.database, encrypted)
-        self.metrics.reset_transfer(self.database)
+        self.metrics.reset_transfer(self.site, self.database)
 
-        logging.info("Starting backup of database '%s' to %s/%s...",
+        logging.info("[%s] Starting backup of database '%s' to %s/%s...",
+            self.site,
             self.database,
             self.upload.target['Bucket'],
             self.upload.target['Key'])
 
         try:
-            with Popen(dump_cmd.split(), stdout=PIPE, stderr=PIPE) as cmd_exec:
+            with Popen(dump_cmd, stdout=PIPE, stderr=PIPE, env=self.pg_env) as cmd_exec:
                 s = StdErr(cmd_exec.stderr)
                 s.start()
 
-                if self.encryption_passphrase != '':
+                if encrypted:
                     gpg = GPG()
                     gpg.buffer_size = self.buffer_size
                     gpg.on_data = self.upload_data
@@ -96,12 +99,8 @@ class Transfer: # pylint: disable=too-few-public-methods
                         symmetric=True)
                 else:
                     while data := cmd_exec.stdout.read(self.buffer_size):
-                        if len(data) == 0:
-                            break
                         self.upload_data(bytes(data))
 
-                # Wait for the end of pg_dump and of the stderr reader: reaching the
-                # end of stdout doesn't mean the process has already exited.
                 cmd_exec.wait()
                 s.join()
                 if self.upload.bytes_uploaded == 0 or cmd_exec.returncode != 0:
@@ -110,19 +109,19 @@ class Transfer: # pylint: disable=too-few-public-methods
 
             self.upload.complete()
         except Exception:
-            # Never leave an incomplete multipart upload on the object storage
             self.upload.abort()
             raise
 
-        self.metrics.add_backup(
-                self.database,
-                self.upload.start_time,
-                self.upload.bytes_uploaded,
-                encrypted)
-        backup_end = datetime.now()
+        self.metrics.add_backup(self.site, Backup(
+                database=self.database,
+                dt=self.upload.start_time,
+                size=self.upload.bytes_uploaded,
+                path=self.upload.path,
+                encrypted=encrypted))
         self.metrics.set_backup_duration(
+                self.site,
                 self.database,
-                backup_end.timestamp() - backup_start.timestamp())
-        self.metrics.refresh_metrics()
-        logging.info("Backup of database '%s' has been successfully uploaded.",
+                datetime.now().timestamp() - backup_start.timestamp())
+        logging.info("[%s] Backup of database '%s' has been successfully uploaded.",
+                     self.site,
                      self.database)

@@ -3,7 +3,7 @@
 import re
 import logging
 from datetime import datetime
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from botocore.client import BaseClient
 import boto3
 
@@ -36,12 +36,18 @@ class S3Remote: # pylint: disable=too-many-instance-attributes
     client: BaseClient = None
 
     def __post_init__(self):
-        self.client = boto3.client(
-            's3',
-            endpoint_url=self.endpoint_url,
-            region_name=self.region_name,
-            aws_access_key_id=self.access_key,
-            aws_secret_access_key=self.secret_key)
+        if self.client is None:
+            self.client = boto3.client(
+                's3',
+                endpoint_url=self.endpoint_url,
+                region_name=self.region_name,
+                aws_access_key_id=self.access_key,
+                aws_secret_access_key=self.secret_key)
+
+    def for_site(self, site):
+        """ Returns a remote storing the backups of a site in its own "directory". """
+
+        return replace(self, path_prefix=f"{self.path_prefix}{site}/")
 
     def generate_filename(self, database, dt, encrypted):
         """ Generate an object path for a backup. """

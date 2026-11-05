@@ -93,9 +93,8 @@ def test_remote_fetch_ok():
             Body=bytearray(48))
 
     expected_results = [
-            ("mydb", 22, datetime(2021, 8, 6, 0, 22), "/postgres.mydb.20210806-0022.dump"),
-            ("myotherdb", 48, datetime(2021, 8, 6, 0, 22),
-             "/postgres.myotherdb.20210806-0022.dump.gpg"),
+            ("mydb", 22, datetime(2021, 8, 6, 0, 22), False),
+            ("myotherdb", 48, datetime(2021, 8, 6, 0, 22), True),
     ]
 
     s3_remote = S3Remote(**FAKE_REMOTE_ARGS)
@@ -106,8 +105,6 @@ def test_remote_fetch_ok():
         assert backup.database == expected_results[i][0]
         assert backup.size == expected_results[i][1]
         assert backup.dt == expected_results[i][2]
-        # The path is the full object key (prefix included), used to delete the backup
-        assert backup.path == expected_results[i][3]
 
 @mock_aws
 def test_remote_delete_backup_clear_format():
@@ -210,3 +207,27 @@ def test_remote_list_objects_twice():
 
     assert len(list(s3_remote._list_objects())) == 1200 # pylint: disable=protected-access
     assert len(list(s3_remote._list_objects())) == 1200 # pylint: disable=protected-access
+
+@mock_aws
+def test_remote_for_site():
+    """ Each site has its own directory and only sees its own backups. """
+    conn = boto3.resource(
+            service_name="s3",
+            region_name=FAKE_REMOTE_ARGS["region_name"])
+    conn.create_bucket(Bucket=FAKE_REMOTE_ARGS["bucket"])
+    conn.Object(FAKE_REMOTE_ARGS["bucket"], "/postgres.old.20210806-0022.dump").put(
+            Body=bytearray(1))
+    conn.Object(FAKE_REMOTE_ARGS["bucket"], "/site1/postgres.app.20210806-0022.dump").put(
+            Body=bytearray(11))
+    conn.Object(FAKE_REMOTE_ARGS["bucket"], "/site2/postgres.app.20210806-0022.dump").put(
+            Body=bytearray(22))
+
+    s3_remote = S3Remote(**FAKE_REMOTE_ARGS)
+    site1 = s3_remote.for_site("site1")
+
+    assert site1.client is s3_remote.client
+    assert site1.generate_filename("app", datetime(2021, 8, 6, 0, 22), False) == \
+        "/site1/postgres.app.20210806-0022.dump"
+    backups = site1.fetch_backups()
+    assert [(b.database, b.size, b.path) for b in backups] == \
+        [("app", 11, "/site1/postgres.app.20210806-0022.dump")]
