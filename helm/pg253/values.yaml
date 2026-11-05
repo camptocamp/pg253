@@ -1,34 +1,69 @@
 ####
-# Environment variable for the pod running pg253
+# PG253 configuration, rendered as /etc/pg253/config.yml (stored in a Secret).
+# Any string value can reference an environment variable with ${VAR}, for
+# example to read a password from an existing secret exposed through `envFrom`
+# or `env` below.
 ####
-# Access configuration to the object storage s3
-s3:
-  endpoint: https://s3.cloud.provider
-  region_name: fr
-  bucket: offsite-backup
-  aws_secret_access_key: "SECRET_KEY"
-  aws_access_key_id: "ACCESS_KEY"
-# Access configuration to postgres database
-pg:
-  host: db.example.com
-  port: 5432
-  user: pgadmin
-  password: "admin_pass"
-  database: postgres
-  # K8s secret name if already created outside of this chart (will override any PG value set above)
-  # Expected secret keys are: PGHOST, PGPORT, PGUSER, PGPASSWORD and PGDATABASE
-  # secret_name: "my_secret"
-  blacklisted_databases: "postgres|rdsadmin|rdb|template0|template1"
-  retention_days: 15
-  # buffer_size: default to 10*1024*1024 (10Mb)
-prometheus_exporter_port: 9352
-# Cron like definition of the frequency of execution
+
+# Cron like definition of the frequency of execution. All sites are backed up
+# sequentially, one after the other.
 schedule: "0 1 * * *"
+prometheus_exporter_port: 9352
+# buffer_size: default to 10*1024*1024 (10Mb)
+buffer_size:
+
+# Access configuration to the object storage. Each site is stored in its own
+# directory: <prefix><site name>/
+s3:
+  endpoint_url: https://s3.cloud.provider
+  region: fr
+  bucket: offsite-backup
+  prefix: ""
+  access_key_id: "ACCESS_KEY"
+  secret_access_key: "SECRET_KEY"
+
+# Default settings, applied to all sites unless overridden in the site itself.
+defaults:
+  exclude_databases: "postgres|rdsadmin|rdb|template0|template1"
+  retention_days: 15
+  backup_roles: false
+  # connect_timeout: 10
+
+# PostgreSQL clusters to backup. "name" is used as the "site" label of the
+# metrics and as directory on the object storage: letters, digits, '-' and '_'.
+sites:
+  - name: main
+    host: db.example.com
+    port: 5432
+    user: pgadmin
+    password: "admin_pass"
+    # database: postgres
+    # sslmode: require
+    # Any key of "defaults" can be overridden here:
+    # retention_days: 30
+  # - name: other
+  #   host: other-db.example.com
+  #   user: pgadmin
+  #   password: "${OTHER_PGPASSWORD}"   # read from envFrom/env below
+
 backups_encryption:
   enabled: false
+  # The passphrase is exposed as ENCRYPTION_PASSPHRASE and used as default
+  # "encryption_passphrase" for all sites.
   # secret_name: mysecret
   # secret_key: mykey
-enable_roles_backup: false
+
+# Extra environment variables, usable as ${VAR} in the configuration.
+env: []
+# - name: OTHER_PGPASSWORD
+#   valueFrom:
+#     secretKeyRef:
+#       name: other-db
+#       key: password
+envFrom: []
+# - secretRef:
+#     name: my-existing-secret
+
 metricsLabels: {}
 image:
   repository: registry.gitlab.com/camptocamp/is/tools/docker-postgres-backup-to-s3
