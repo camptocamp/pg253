@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/component: monitoring
     app.kubernetes.io/managed-by: Helm
     grafana_dashboard: '1'
-  name: {{ printf "%s-%s" "grafana-dashboard" .Values.nameOverride | trimSuffix "-" }}
+  name: {{ printf "grafana-dashboard-%s" (include "pg253.fullname" .) | trunc 63 | trimSuffix "-" }}
 data:
   grafana-dashboard.json: |-
   {{- .Files.Get "grafana-dashboard.json" | nindent 4 }}
