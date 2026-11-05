@@ -35,12 +35,8 @@ class Transfer: # pylint: disable=too-few-public-methods
     buffer_size: int
     s3_remote: S3Remote
     encryption_passphrase: str
-    buffer: bytearray = None
     upload: Upload = None
     database: str = ''
-
-    def __post_init__(self):
-        self.buffer = bytearray(int(self.buffer_size))
 
     def upload_data(self, chunk):
         """ Uploads a chunk to the remote bucket. """
