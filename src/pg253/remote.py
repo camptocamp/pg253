@@ -75,7 +75,7 @@ class S3Remote: # pylint: disable=too-many-instance-attributes
                         database=database,
                         dt=date,
                         size=size,
-                        path=path,
+                        path=f"{self.path_prefix}{path}",
                         encrypted=encrypted)
                 backups.append(backup)
         return backups

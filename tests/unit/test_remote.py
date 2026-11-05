@@ -93,8 +93,9 @@ def test_remote_fetch_ok():
             Body=bytearray(48))
 
     expected_results = [
-            ("mydb", 22, datetime(2021, 8, 6, 0, 22), False),
-            ("myotherdb", 48, datetime(2021, 8, 6, 0, 22), True),
+            ("mydb", 22, datetime(2021, 8, 6, 0, 22), "/postgres.mydb.20210806-0022.dump"),
+            ("myotherdb", 48, datetime(2021, 8, 6, 0, 22),
+             "/postgres.myotherdb.20210806-0022.dump.gpg"),
     ]
 
     s3_remote = S3Remote(**FAKE_REMOTE_ARGS)
@@ -105,6 +106,8 @@ def test_remote_fetch_ok():
         assert backup.database == expected_results[i][0]
         assert backup.size == expected_results[i][1]
         assert backup.dt == expected_results[i][2]
+        # The path is the full object key (prefix included), used to delete the backup
+        assert backup.path == expected_results[i][3]
 
 @mock_aws
 def test_remote_delete_backup_clear_format():
