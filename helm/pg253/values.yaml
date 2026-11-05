@@ -29,22 +29,26 @@ defaults:
   backup_roles: false
   # connect_timeout: 10
 
-# PostgreSQL clusters to backup. "name" is used as the "site" label of the
-# metrics and as directory on the object storage: letters, digits, '-' and '_'.
-sites:
-  - name: main
-    host: db.example.com
-    port: 5432
-    user: pgadmin
-    password: "admin_pass"
-    # database: postgres
-    # sslmode: require
-    # Any key of "defaults" can be overridden here:
-    # retention_days: 30
-  # - name: other
-  #   host: other-db.example.com
-  #   user: pgadmin
-  #   password: "${OTHER_PGPASSWORD}"   # read from envFrom/env below
+# PostgreSQL clusters to backup, indexed by site name. The key is used as the
+# "site" label of the metrics and as directory on the object storage: letters,
+# digits, '-' and '_'. Being a dictionary, sites can be split across several
+# values files (e.g. connection settings in one file and passwords in another
+# one), and a site is removed by setting it to null.
+# Sites are backed up in alphabetical order of their name.
+sites: {}
+#  main:
+#    host: db.example.com
+#    port: 5432
+#    user: pgadmin
+#    password: "admin_pass"
+#    # database: postgres
+#    # sslmode: require
+#    # Any key of "defaults" can be overridden here:
+#    # retention_days: 30
+#  other:
+#    host: other-db.example.com
+#    user: pgadmin
+#    password: "${OTHER_PGPASSWORD}"   # read from envFrom/env below
 
 backups_encryption:
   enabled: false
