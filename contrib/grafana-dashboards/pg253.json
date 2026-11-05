@@ -381,7 +381,7 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "backup_duration{job=\"$job\",database=~\"$database\"}",
+          "expr": "pg253_backup_duration{database=~\"$database\"}",
           "interval": "",
           "legendFormat": "{{database}}",
           "refId": "A"
@@ -1292,7 +1292,7 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "part_count{database=~\"$database\"}",
+          "expr": "pg253_part_count{database=~\"$database\"}",
           "interval": "",
           "legendFormat": "{{database}}",
           "refId": "A"
