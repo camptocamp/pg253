@@ -103,25 +103,25 @@ class Transfer: # pylint: disable=too-few-public-methods
                         break
                     self.upload_data(bytes(data))
 
-            if cmd_exec.poll() is not None:
-                if self.upload.bytes_uploaded == 0 or cmd_exec.returncode != 0:
-                    self.upload.abort()
-                    raise RuntimeError(
-                        f"Error: no data transfered or error on pg_dump: {s.output}")
-
-                self.upload.complete()
-                self.metrics.add_backup(
-                        self.database,
-                        self.upload.start_time,
-                        self.upload.bytes_uploaded,
-                        encrypted)
-                backup_end = datetime.now()
-                self.metrics.set_backup_duration(
-                        self.database,
-                        backup_end.timestamp() - backup_start.timestamp())
-                self.metrics.refresh_metrics()
-                logging.info("Backup of database '%s' has been successfully uploaded.",
-                             self.database)
-            else:
+            # Wait for the end of pg_dump and of the stderr reader: reaching the
+            # end of stdout doesn't mean the process has already exited.
+            cmd_exec.wait()
+            s.join()
+            if self.upload.bytes_uploaded == 0 or cmd_exec.returncode != 0:
+                self.upload.abort()
                 raise RuntimeError(
-                        'Read of input finished but process is not finished, should not happen')
+                    f"Error: no data transfered or error on pg_dump: {s.output}")
+
+            self.upload.complete()
+            self.metrics.add_backup(
+                    self.database,
+                    self.upload.start_time,
+                    self.upload.bytes_uploaded,
+                    encrypted)
+            backup_end = datetime.now()
+            self.metrics.set_backup_duration(
+                    self.database,
+                    backup_end.timestamp() - backup_start.timestamp())
+            self.metrics.refresh_metrics()
+            logging.info("Backup of database '%s' has been successfully uploaded.",
+                         self.database)
