@@ -34,7 +34,6 @@ class S3Remote: # pylint: disable=too-many-instance-attributes
     bucket: str
     path_prefix: str
     client: BaseClient = None
-    s3_args: dict = None
 
     def __post_init__(self):
         self.client = boto3.client(
@@ -43,10 +42,6 @@ class S3Remote: # pylint: disable=too-many-instance-attributes
             region_name=self.region_name,
             aws_access_key_id=self.access_key,
             aws_secret_access_key=self.secret_key)
-        self.s3_args = {
-            'Bucket': self.bucket,
-            'Prefix': self.path_prefix,
-        }
 
     def generate_filename(self, database, dt, encrypted):
         """ Generate an object path for a backup. """
@@ -81,33 +76,42 @@ class S3Remote: # pylint: disable=too-many-instance-attributes
         return backups
 
     def _list_objects(self):
-        """ List all objects from the remote bucket. """
+        """ List all objects from the remote bucket (directly under the prefix). """
 
-        if 'Marker' in self.s3_args:
-            response = self.client.list_objects(**self.s3_args)
-        else:
-            response = self.client.list_objects_v2(**self.s3_args)
+        args = {'Bucket': self.bucket, 'Prefix': self.path_prefix}
+        use_v1 = False
+        last_key = None
+        while True:
+            if use_v1:
+                response = self.client.list_objects(**args)
+            else:
+                response = self.client.list_objects_v2(**args)
 
-        if response['ResponseMetadata']['HTTPStatusCode'] >= 300:
-            raise RuntimeError(f"Error during listing of {self.path_prefix}")
+            if response['ResponseMetadata']['HTTPStatusCode'] >= 300:
+                raise RuntimeError(f"Error during listing of {self.path_prefix}")
 
-        if (response.get('IsTruncated') and
-                'NextContinuationToken' not in response):
-            logging.warning("Pagination broken, falling back to list_object V1")
-            response = self.client.list_objects(**self.s3_args)
+            if (not use_v1 and response.get('IsTruncated') and
+                    'NextContinuationToken' not in response):
+                logging.warning("Pagination broken, falling back to list_object V1")
+                use_v1 = True
+                args.pop('ContinuationToken', None)
+                if last_key is not None:
+                    args['Marker'] = last_key
+                continue
 
-        for item in response.get("Contents", []):
-            path = item['Key'][len(self.path_prefix):len(item['Key'])]
-            size = int(item['Size'])
-            if '/' not in path:
-                yield (path, size)
+            for item in response.get("Contents", []):
+                last_key = item['Key']
+                path = item['Key'][len(self.path_prefix):]
+                size = int(item['Size'])
+                if '/' not in path:
+                    yield (path, size)
 
-        if response.get("IsTruncated"):
-            if response.get('NextMarker'):
-                self.s3_args['Marker'] = response.get('NextMarker')
-            elif response.get('NextContinuationToken'):
-                self.s3_args['ContinuationToken'] = response.get('NextContinuationToken')
-            yield from self._list_objects()
+            if not response.get("IsTruncated"):
+                break
+            if use_v1:
+                args['Marker'] = response.get('NextMarker') or last_key
+            else:
+                args['ContinuationToken'] = response['NextContinuationToken']
 
     def delete_backup(self, backup):
         """ Delete backup from the S3 remote bucket. """

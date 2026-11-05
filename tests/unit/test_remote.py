@@ -195,3 +195,18 @@ def test_remote_upload_abort():
     upload = s3_remote.start_upload("mydb", False)
     upload.upload_part(bytearray(100), 100, 100)
     upload.abort()
+
+@mock_aws
+def test_remote_list_objects_twice():
+    """ Listing several times returns all objects each time (pagination state is not kept). """
+    conn = boto3.resource(
+            service_name="s3",
+            region_name=FAKE_REMOTE_ARGS["region_name"])
+    conn.create_bucket(Bucket=FAKE_REMOTE_ARGS["bucket"])
+    for i in range(0, 1200):
+        conn.Object(FAKE_REMOTE_ARGS["bucket"], f"/fakeobject-{i:04}").put(Body=bytearray(10))
+
+    s3_remote = S3Remote(**FAKE_REMOTE_ARGS)
+
+    assert len(list(s3_remote._list_objects())) == 1200 # pylint: disable=protected-access
+    assert len(list(s3_remote._list_objects())) == 1200 # pylint: disable=protected-access
