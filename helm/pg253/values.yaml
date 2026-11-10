@@ -50,6 +50,17 @@ sites: {}
 #    user: pgadmin
 #    password: "${OTHER_PGPASSWORD}"   # read from envFrom/env below
 
+# Discovery of additional sites from Kubernetes Secrets. Each Secret of the
+# release namespace matching the label selector declares a site, see the README for the format. The Secrets
+# are listed before each backup run and every "interval" seconds.
+# Security: anybody allowed to create a Secret in this namespace can add a site,
+# and pg253 is allowed to read all the Secrets of this namespace. Use a namespace
+# dedicated to pg253.
+discovery:
+  enabled: false
+  labelSelector: "pg253.camptocamp.com/site=true"
+  # interval: 300
+
 backups_encryption:
   enabled: false
   # The passphrase is exposed as ENCRYPTION_PASSPHRASE and used as default

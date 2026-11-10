@@ -58,6 +58,14 @@ class Metrics: # pylint: disable=too-many-instance-attributes
             Gauge('pg253_site_error',
                   'Error at the site level (unreachable cluster, listing or pruning failure)',
                   ['site']))
+        self.discovery_error = (
+            Gauge('pg253_discovery_error',
+                  'Error during the discovery of sites from Kubernetes Secrets '
+                  '(API unreachable or invalid Secret)'))
+        self._site_metrics = [
+            self.current_bytes_read, self.current_bytes_write, self.part_count,
+            self.first_backup, self.last_backup, self.backups, self.backup_duration,
+            self.error, self.site_error]
 
     def shutdown(self):
         """ Gracefully stop the metrics server. """
@@ -114,6 +122,18 @@ class Metrics: # pylint: disable=too-many-instance-attributes
         """ Set the "site_error" metric of a site. """
 
         self.site_error.labels(site).set(value)
+
+    def set_discovery_error(self, value):
+        """ Set the "discovery_error" metric. """
+
+        self.discovery_error.set(value)
+
+    def remove_site(self, site):
+        """ Remove all the series of a site which is no longer backed up. """
+
+        self._backups.pop(site, None)
+        for metric in self._site_metrics:
+            metric.remove_by_labels({'site': site})
 
     def reset_transfer(self, site, database):
         """ Reset the transfer related metrics. """

@@ -1,0 +1,37 @@
+{{- if .Values.discovery.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "pg253.fullname" . }}
+  labels:
+    {{- include "pg253.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Kubernetes can't restrict the access to Secrets with a label selector: pg253 can
+# read all the Secrets of this namespace, use a namespace dedicated to pg253.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "pg253.fullname" . }}-discovery
+  labels:
+    {{- include "pg253.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "pg253.fullname" . }}-discovery
+  labels:
+    {{- include "pg253.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "pg253.fullname" . }}-discovery
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pg253.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -100,3 +100,26 @@ def test_add_backup_encrypted(_):
     labels = {'site': 'site1', 'database': 'foo'}
     assert REGISTRY.get_sample_value('pg253_first_backup', labels) == older.timestamp()
     assert REGISTRY.get_sample_value('pg253_last_backup', labels) == now.timestamp()
+
+
+@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
+def test_remove_site(_):
+    """All series of a removed site disappear, other sites are untouched"""
+    now = datetime.now()
+    m = Metrics(9352)
+    for site in ('site1', 'site2'):
+        m.set_backups(site, [make_backup('app', now)])
+        m.set_error(site, 'app', 0)
+        m.set_site_error(site, 0)
+
+    m.remove_site('site1')
+
+    assert REGISTRY.get_sample_value('pg253_last_backup', {'site': 'site1', 'database': 'app'}) \
+        is None
+    assert REGISTRY.get_sample_value('pg253_error', {'site': 'site1', 'database': 'app'}) is None
+    assert REGISTRY.get_sample_value('pg253_site_error', {'site': 'site1'}) is None
+    assert REGISTRY.get_sample_value('pg253_site_error', {'site': 'site2'}) == 0
+    # A re-added site starts from scratch
+    m.set_backups('site1', [make_backup('app', now)])
+    assert REGISTRY.get_sample_value('pg253_last_backup', {'site': 'site1', 'database': 'app'}) \
+        == now.timestamp()

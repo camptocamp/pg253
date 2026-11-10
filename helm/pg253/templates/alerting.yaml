@@ -25,4 +25,15 @@ spec:
             description: |
               Site {{`{{$labels.site}}`}} could not be backed up or pruned (unreachable cluster or object storage error) on Pod {{`{{$labels.pod}}`}}
             summary: 'Site error: {{`{{$labels.site}}`}}'
+        {{- if .Values.discovery.enabled }}
+        - alert: PG253DiscoveryError
+          expr: pg253_discovery_error{container="pg253"} > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            description: |
+              Discovery of sites failed on Pod {{`{{$labels.pod}}`}}: Kubernetes API unreachable, or invalid/conflicting Secret (see the logs)
+            summary: 'Discovery of sites failed'
+        {{- end }}
 {{- end }}

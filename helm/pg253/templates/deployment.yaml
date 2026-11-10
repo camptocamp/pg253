@@ -58,4 +58,10 @@ spec:
       - name: config
         secret:
           secretName: {{ include "pg253.fullname" . }}
+      {{- if .Values.discovery.enabled }}
+      serviceAccountName: {{ include "pg253.fullname" . }}
+      # Token used to list the Secrets declaring the sites to backup
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}

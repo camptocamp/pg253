@@ -136,3 +136,31 @@ def test_pg_env_isolation(monkeypatch):
     assert env['PGDATABASE'] == 'postgres'
     assert env['PGSSLMODE'] == 'require'
     assert 'PGPASSWORD' not in env
+
+
+def test_discovery_disabled_by_default():
+    """ Discovery is disabled unless explicitly enabled. """
+    config = parse_config(minimal())
+    assert config.discovery.enabled is False
+
+
+def test_discovery_allows_no_static_site():
+    """ With discovery enabled, sites can all come from Kubernetes Secrets. """
+    raw = minimal(discovery={'enabled': True, 'interval': 60})
+    del raw['sites']
+    config = parse_config(raw)
+    assert not config.sites
+    assert config.discovery.interval == 60
+    assert config.discovery.label_selector == 'pg253.camptocamp.com/site=true'
+
+
+@pytest.mark.parametrize('discovery, message', [
+    ({'enabled': 'maybe'}, 'discovery.enabled'),
+    ({'interval': 0}, 'discovery.interval'),
+    ({'foo': 1}, 'unknown key'),
+    ({'namespace': 'other'}, 'unknown key'),
+])
+def test_invalid_discovery(discovery, message):
+    """ Invalid discovery settings are reported. """
+    with pytest.raises(ConfigError, match=message):
+        parse_config(minimal(discovery=discovery))

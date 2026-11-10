@@ -7,12 +7,15 @@ import subprocess
 import re
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from pg253.config import ConfigError, SiteConfig, load_config
+from pg253.discovery import DiscoveryError, KubernetesClient, SecretDiscovery
 from pg253.metrics import Metrics
 from pg253.remote import S3Remote
 from pg253.transfer import Transfer
@@ -29,6 +32,8 @@ class Site:
     remote: S3Remote
     metrics: Metrics
     buffer_size: int
+    # True for a site declared by a Kubernetes Secret
+    discovered: bool = False
 
     @property
     def name(self):
@@ -122,7 +127,60 @@ class App:
     """ Core application's class: backups all the sites, one after the other. """
 
     sites: list[Site]
+    metrics: Metrics = None
+    # Discovery of sites from Kubernetes Secrets, disabled if None
+    discovery: SecretDiscovery = None
+    # Build a discovered Site from its configuration
+    site_factory: Callable[[SiteConfig], Site] = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def resync(self, *_):
+        """ Update the discovered sites. Skipped while a backup run is in progress. """
+
+        if not self._lock.acquire(blocking=False): # pylint: disable=consider-using-with
+            return
+        try:
+            self._resync()
+        finally:
+            self._lock.release()
+
+    def _resync(self):
+        """
+        Replace the discovered sites by the ones currently declared by the Kubernetes
+        Secrets. If the Kubernetes API is not reachable, the known sites are kept.
+        Must be called with the lock held.
+        """
+
+        if self.discovery is None:
+            return
+        try:
+            configs, errors = self.discovery.discover()
+        except DiscoveryError as e:
+            self.metrics.set_discovery_error(1)
+            logging.error("Discovery failed, keeping the known sites: %s", e)
+            return
+        self.metrics.set_discovery_error(1 if errors else 0)
+
+        known = {site.name: site for site in self.sites if site.discovered}
+        discovered = []
+        for config in configs:
+            site = known.pop(config.name, None)
+            if site is not None and site.config == config:
+                discovered.append(site)
+                continue
+            logging.info("[%s] Site %s by discovery", config.name,
+                         'added' if site is None else 'updated')
+            site = self.site_factory(config)
+            discovered.append(site)
+            try:
+                site.refresh_metrics()
+            except Exception as e: # pylint: disable=broad-exception-caught
+                logging.error("[%s] Unable to fetch remote backups: %s", site.name, e)
+        for name in known:
+            logging.info("[%s] Site removed by discovery, existing backups are kept", name)
+            self.metrics.remove_site(name)
+
+        self.sites = [site for site in self.sites if not site.discovered] + discovered
 
     def backup_all(self, *_):
         """ Backup all sites sequentially. A run is skipped if another one is in progress. """
@@ -131,6 +189,7 @@ class App:
             logging.warning("A backup run is already in progress, skipping this one.")
             return
         try:
+            self._resync()
             for site in self.sites:
                 logging.info("[%s] Starting backup of site '%s'...", site.name, site.name)
                 try:
@@ -140,6 +199,12 @@ class App:
                                       site.name, site.name)
         finally:
             self._lock.release()
+
+    def reload(self, *_):
+        """ Update the discovered sites, then refresh the backups metrics. """
+
+        self.resync()
+        self.refresh_metrics()
 
     def refresh_metrics(self, *_):
         """ Refresh the backups metrics of all sites from the remote storage. """
@@ -195,14 +260,32 @@ def run():
     logging.info("Setting up the Prometheus endpoint...")
     metrics = Metrics(config.metrics_port)
 
-    app = App(sites=[
-        Site(config=site_config,
-             remote=s3_remote.for_site(site_config.name),
-             metrics=metrics,
-             buffer_size=config.buffer_size)
-        for site_config in config.sites])
+    def build_site(site_config, discovered=False):
+        return Site(config=site_config,
+                    remote=s3_remote.for_site(site_config.name),
+                    metrics=metrics,
+                    buffer_size=config.buffer_size,
+                    discovered=discovered)
+
+    discovery = None
+    if config.discovery.enabled:
+        try:
+            discovery = SecretDiscovery(client=KubernetesClient(),
+                                        label_selector=config.discovery.label_selector,
+                                        defaults=config.defaults,
+                                        reserved_names={site.name for site in config.sites})
+        except DiscoveryError as e:
+            raise SystemExit(f"Unable to set up the discovery: {e}") from e
+        logging.info("Discovery of sites enabled: Secrets matching '%s' in namespace '%s'",
+                     discovery.label_selector, discovery.namespace)
+
+    app = App(sites=[build_site(site_config) for site_config in config.sites],
+              metrics=metrics,
+              discovery=discovery,
+              site_factory=lambda site_config: build_site(site_config, discovered=True))
 
     app.refresh_metrics()
+    app.resync()
     for site in app.sites:
         try:
             logging.info("[%s] Detected databases: %s", site.name, site.list_databases())
@@ -213,9 +296,11 @@ def run():
     # Start scheduler
     scheduler = BlockingScheduler()
     scheduler.add_job(app.backup_all, CronTrigger.from_crontab(config.schedule))
+    if discovery is not None:
+        scheduler.add_job(app.resync, IntervalTrigger(seconds=config.discovery.interval))
 
     # Setup some signal
-    signal.signal(signal.SIGHUP, run_in_thread(app.refresh_metrics))
+    signal.signal(signal.SIGHUP, run_in_thread(app.reload))
     signal.signal(signal.SIGUSR1, run_in_thread(app.backup_all))
     try:
         scheduler.start()

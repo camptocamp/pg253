@@ -7,6 +7,7 @@ from prometheus_client import REGISTRY
 from pg253.metrics import Metrics
 from pg253.app import App, Site
 from pg253.config import SiteConfig
+from pg253.discovery import DiscoveryError
 
 
 class MockingTransfer: # pylint: disable=too-few-public-methods
@@ -120,3 +121,62 @@ def test_list_databases_uses_site_env():
         mock_run.return_value.stdout = b"postgres\ntemplate1\napp1\napp2\n"
         assert site.list_databases() == ['app1', 'app2']
         assert mock_run.call_args.kwargs['env']['PGHOST'] == 'db'
+
+
+@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
+def test_resync_adds_updates_and_removes_sites(_):
+    """Discovered sites are added, updated and removed, static sites are kept"""
+    m = Metrics(9352)
+    static = make_site('static', m)
+    discovery = MagicMock()
+    factory = MagicMock(side_effect=lambda config: Site(
+        config=config, remote=MagicMock(fetch_backups=MagicMock(return_value=[])),
+        metrics=m, buffer_size=1, discovered=True))
+    app = App(sites=[static], metrics=m, discovery=discovery, site_factory=factory)
+
+    discovery.discover.return_value = (
+        [SiteConfig(name='a', host='db', user='u'), SiteConfig(name='b', host='db', user='u')], 0)
+    app.resync()
+    assert [site.name for site in app.sites] == ['static', 'a', 'b']
+    site_a = app.sites[1]
+    m.set_site_error('b', 0)
+    assert REGISTRY.get_sample_value('pg253_discovery_error') == 0
+
+    discovery.discover.return_value = (
+        [SiteConfig(name='a', host='db', user='u'), SiteConfig(name='c', host='db2', user='u')], 1)
+    app.resync()
+    assert [site.name for site in app.sites] == ['static', 'a', 'c']
+    assert app.sites[1] is site_a  # unchanged site is kept as is
+    assert REGISTRY.get_sample_value('pg253_site_error', {'site': 'b'}) is None
+    assert REGISTRY.get_sample_value('pg253_discovery_error') == 1
+    assert factory.call_count == 3
+
+
+@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
+def test_resync_keeps_sites_when_api_fails(_):
+    """Known sites are kept if the Kubernetes API is not reachable"""
+    m = Metrics(9352)
+    site = make_site('a', m)
+    site.discovered = True
+    discovery = MagicMock()
+    discovery.discover.side_effect = DiscoveryError("timeout")
+    app = App(sites=[site], metrics=m, discovery=discovery, site_factory=MagicMock())
+
+    app.resync()
+
+    assert app.sites == [site]
+    assert REGISTRY.get_sample_value('pg253_discovery_error') == 1
+
+
+def test_backup_all_resyncs_first():
+    """A backup run starts by updating the discovered sites"""
+    new_site = MagicMock(discovered=True)
+    new_site.name = 'new'
+    discovery = MagicMock()
+    discovery.discover.return_value = ([SiteConfig(name='new', host='db', user='u')], 0)
+    app = App(sites=[], metrics=MagicMock(), discovery=discovery,
+              site_factory=MagicMock(return_value=new_site))
+
+    app.backup_all()
+
+    new_site.run.assert_called_once()
