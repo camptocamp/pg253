@@ -38,6 +38,13 @@
       },
       "styles": [
         {
+          "alias": "Site",
+          "align": "auto",
+          "dateFormat": "YYYY-MM-DD HH:mm:ss",
+          "pattern": "site",
+          "type": "string"
+        },
+        {
           "alias": "Time",
           "align": "auto",
           "dateFormat": "YYYY-MM-DD HH:mm:ss",
@@ -81,7 +88,7 @@
       ],
       "targets": [
         {
-          "expr": "pg253_first_backup{database=~\"$database\"} * 1000",
+          "expr": "pg253_first_backup{site=~\"$site\",database=~\"$database\"} * 1000",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -114,6 +121,13 @@
       },
       "styles": [
         {
+          "alias": "Site",
+          "align": "auto",
+          "dateFormat": "YYYY-MM-DD HH:mm:ss",
+          "pattern": "site",
+          "type": "string"
+        },
+        {
           "alias": "Time",
           "align": "auto",
           "dateFormat": "YYYY-MM-DD HH:mm:ss",
@@ -157,7 +171,7 @@
       ],
       "targets": [
         {
-          "expr": "pg253_last_backup{database=~\"$database\"} * 1000",
+          "expr": "pg253_last_backup{site=~\"$site\",database=~\"$database\"} * 1000",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -189,6 +203,13 @@
         "desc": true
       },
       "styles": [
+        {
+          "alias": "Site",
+          "align": "auto",
+          "dateFormat": "YYYY-MM-DD HH:mm:ss",
+          "pattern": "site",
+          "type": "string"
+        },
         {
           "alias": "Time",
           "align": "auto",
@@ -233,7 +254,7 @@
       ],
       "targets": [
         {
-          "expr": "count by (database) (pg253_backups{database=~\"$database\"})",
+          "expr": "count by (site, database) (pg253_backups{site=~\"$site\",database=~\"$database\"})",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -265,6 +286,13 @@
         "desc": true
       },
       "styles": [
+        {
+          "alias": "Site",
+          "align": "auto",
+          "dateFormat": "YYYY-MM-DD HH:mm:ss",
+          "pattern": "site",
+          "type": "string"
+        },
         {
           "alias": "Time",
           "align": "auto",
@@ -326,7 +354,7 @@
       ],
       "targets": [
         {
-          "expr": "pg253_backups{database=~\"$database\"} * 1000",
+          "expr": "pg253_backups{site=~\"$site\",database=~\"$database\"} * 1000",
           "format": "table",
           "instant": true,
           "interval": "",
@@ -381,9 +409,9 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "backup_duration{job=\"$job\",database=~\"$database\"}",
+          "expr": "pg253_backup_duration{site=~\"$site\",database=~\"$database\"}",
           "interval": "",
-          "legendFormat": "{{database}}",
+          "legendFormat": "{{site}}/{{database}}",
           "refId": "A"
         }
       ],
@@ -470,9 +498,9 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "pg253_backups{database=~\"$database\"} * 1000",
+          "expr": "pg253_backups{site=~\"$site\",database=~\"$database\"} * 1000",
           "interval": "",
-          "legendFormat": "{{database}}",
+          "legendFormat": "{{site}}/{{database}}",
           "refId": "A"
         }
       ],
@@ -1104,15 +1132,15 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "pg253_current_bytes_write{database=~\"$database\"}",
+          "expr": "pg253_current_bytes_write{site=~\"$site\",database=~\"$database\"}",
           "interval": "",
-          "legendFormat": "Write for '{{database}}'",
+          "legendFormat": "Write for '{{site}}/{{database}}'",
           "refId": "A"
         },
         {
-          "expr": "pg253_current_bytes_read{database=~\"$database\"}",
+          "expr": "pg253_current_bytes_read{site=~\"$site\",database=~\"$database\"}",
           "interval": "",
-          "legendFormat": "Read for '{{database}}'",
+          "legendFormat": "Read for '{{site}}/{{database}}'",
           "refId": "B"
         }
       ],
@@ -1198,15 +1226,15 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "rate(pg253_current_bytes_write{database=~\"$database\"}[30s])",
+          "expr": "rate(pg253_current_bytes_write{site=~\"$site\",database=~\"$database\"}[30s])",
           "interval": "",
-          "legendFormat": "Write for '{{database}}'",
+          "legendFormat": "Write for '{{site}}/{{database}}'",
           "refId": "A"
         },
         {
-          "expr": "rate(pg253_current_bytes_read{database=~\"$database\"}[30s])",
+          "expr": "rate(pg253_current_bytes_read{site=~\"$site\",database=~\"$database\"}[30s])",
           "interval": "",
-          "legendFormat": "Read for '{{database}}'",
+          "legendFormat": "Read for '{{site}}/{{database}}'",
           "refId": "B"
         }
       ],
@@ -1292,9 +1320,9 @@
       "steppedLine": false,
       "targets": [
         {
-          "expr": "part_count{database=~\"$database\"}",
+          "expr": "pg253_part_count{site=~\"$site\",database=~\"$database\"}",
           "interval": "",
-          "legendFormat": "{{database}}",
+          "legendFormat": "{{site}}/{{database}}",
           "refId": "A"
         }
       ],
@@ -1542,17 +1570,44 @@
           "value": "$__all"
         },
         "datasource": "Prometheus",
-        "definition": "pg253_last_backup",
+        "definition": "label_values(pg253_last_backup, site)",
         "hide": 0,
         "includeAll": true,
         "index": -1,
         "label": null,
-        "multi": false,
+        "multi": true,
+        "name": "site",
+        "options": [],
+        "query": "label_values(pg253_last_backup, site)",
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 0,
+        "tagValuesQuery": "",
+        "tags": [],
+        "tagsQuery": "",
+        "type": "query",
+        "useTags": false
+      },
+      {
+        "allValue": null,
+        "current": {
+          "selected": false,
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": "Prometheus",
+        "definition": "label_values(pg253_last_backup{site=~\"$site\"}, database)",
+        "hide": 0,
+        "includeAll": true,
+        "index": -1,
+        "label": null,
+        "multi": true,
         "name": "database",
         "options": [],
-        "query": "pg253_last_backup",
+        "query": "label_values(pg253_last_backup{site=~\"$site\"}, database)",
         "refresh": 2,
-        "regex": "/database=\"([^\"]+)\"/",
+        "regex": "",
         "skipUrlSync": false,
         "sort": 0,
         "tagValuesQuery": "",

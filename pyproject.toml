@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pg253"
-version = "2.0.0"
+version = "3.0.0"
 license = "Apache-2.0"
 description = "PG253 : Backup tools for DB As A Service like AWS RDS"
 authors = [

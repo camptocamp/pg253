@@ -1,110 +1,125 @@
 """Module for testing the metrics module"""
 
-from datetime import datetime
-from unittest.mock import patch, MagicMock
+from datetime import datetime, timedelta
+from unittest.mock import patch
 from prometheus_client import REGISTRY
 
 from pg253.metrics import Metrics
 from pg253.remote import Backup
 
 
-@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
-def test_refresh_metrics_ok(_):
-    """Test Metrics.refresh_metrics() with valid parameters"""
-    mock_remote = MagicMock()
-    current_time = datetime.now()
-    mock_remote.fetch_backups.return_value = [
-            Backup(
-                database="foo",
-                dt=current_time,
-                size=10,
-                path="",
-                encrypted=False)
-            ]
-
-    metric_labels = {'database': 'foo'}
-
-    m = Metrics(mock_remote, 9352)
-    m.refresh_metrics()
-
-    assert REGISTRY.get_sample_value('pg253_first_backup', metric_labels) == \
-        current_time.timestamp()
-    assert REGISTRY.get_sample_value('pg253_last_backup', metric_labels) == \
-        current_time.timestamp()
+def make_backup(database, dt, encrypted=False, size=10):
+    """ Returns a Backup object. """
+    return Backup(database=database, dt=dt, size=size, path="", encrypted=encrypted)
 
 
 @patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
-def test_refresh_metrics_databases_and_backups_removed(_):
-    """Test Metrics.refresh_metrics() when database and all backups have been removed"""
-    mock_remote = MagicMock()
-    current_time = datetime.now()
-    mock_remote.fetch_backups.return_value = [
-            Backup(
-                database="foo",
-                dt=current_time,
-                size=10,
-                path="",
-                encrypted=False)
-            ]
+def test_set_backups_ok(_):
+    """First and last backups are computed per site and database"""
+    now = datetime.now()
+    older = now - timedelta(days=1)
 
-    metric_labels = {'database': 'foo'}
+    m = Metrics(9352)
+    m.set_backups('site1', [make_backup('foo', now), make_backup('foo', older)])
 
-    m = Metrics(mock_remote, 9352)
-    m.refresh_metrics()
+    labels = {'site': 'site1', 'database': 'foo'}
+    assert REGISTRY.get_sample_value('pg253_first_backup', labels) == older.timestamp()
+    assert REGISTRY.get_sample_value('pg253_last_backup', labels) == now.timestamp()
 
-    # We have a database backup, we should have metrics
-    assert REGISTRY.get_sample_value('pg253_first_backup', metric_labels) == \
-             current_time.timestamp()
-    assert REGISTRY.get_sample_value('pg253_last_backup', metric_labels) == \
-             current_time.timestamp()
-
-    mock_remote.fetch_backups.return_value = []
-    m.refresh_metrics()
-
-    # We removed database's backups, we shouldn't have metrics anymore
-    assert REGISTRY.get_sample_value('pg253_first_backup', metric_labels) is None
-    assert REGISTRY.get_sample_value('pg253_last_backup', metric_labels) is None
 
 @patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
-def test_refresh_metrics_database_but_no_backup(_):
-    """Test Metrics.refresh_metrics() when database exists but no backup exists"""
-    mock_remote = MagicMock()
-    mock_remote.fetch_backups.return_value = []
+def test_sites_are_isolated(_):
+    """Same database name on two sites gives two distinct series"""
+    now = datetime.now()
+    older = now - timedelta(days=1)
 
-    metric_labels = {'database': 'foo'}
+    m = Metrics(9352)
+    m.set_backups('site1', [make_backup('app', now)])
+    m.set_backups('site2', [make_backup('app', older)])
 
-    m = Metrics(mock_remote, 9352)
+    assert REGISTRY.get_sample_value(
+        'pg253_last_backup', {'site': 'site1', 'database': 'app'}) == now.timestamp()
+    assert REGISTRY.get_sample_value(
+        'pg253_last_backup', {'site': 'site2', 'database': 'app'}) == older.timestamp()
 
-    # Removing non-existing metrics shouldn't raise an error
-    m.refresh_metrics()
+    # Refreshing a site doesn't touch the other ones
+    m.set_backups('site1', [])
+    assert REGISTRY.get_sample_value(
+        'pg253_last_backup', {'site': 'site1', 'database': 'app'}) is None
+    assert REGISTRY.get_sample_value(
+        'pg253_last_backup', {'site': 'site2', 'database': 'app'}) == older.timestamp()
 
-    # Metrics should not exist
-    assert REGISTRY.get_sample_value('pg253_first_backup', metric_labels) is None
-    assert REGISTRY.get_sample_value('pg253_last_backup', metric_labels) is None
 
 @patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
-def test_refresh_metrics_backups_encrypted(_):
-    """Metrics should contain information regarding the backups encryption."""
-    mock_remote = MagicMock()
-    current_time = datetime.now()
-    mock_remote.fetch_backups.return_value = [
-            Backup(
-                database="foo",
-                dt=current_time,
-                size=10,
-                path="",
-                encrypted=True)
-            ]
+def test_backups_removed(_):
+    """Metrics of removed backups disappear"""
+    now = datetime.now()
+    m = Metrics(9352)
+    m.set_backups('site1', [make_backup('foo', now)])
+
+    backup_labels = {'site': 'site1', 'database': 'foo',
+                     'date': now.strftime('%Y%m%d-%H%M'), 'size': '10', 'encrypted': 'false'}
+    assert REGISTRY.get_sample_value('pg253_backups', backup_labels) == now.timestamp()
+
+    m.set_backups('site1', [])
+
+    labels = {'site': 'site1', 'database': 'foo'}
+    assert REGISTRY.get_sample_value('pg253_backups', backup_labels) is None
+    assert REGISTRY.get_sample_value('pg253_first_backup', labels) is None
+    assert REGISTRY.get_sample_value('pg253_last_backup', labels) is None
+
+
+@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
+def test_no_backup(_):
+    """No metric when no backup exists"""
+    m = Metrics(9352)
+    m.set_backups('site1', [])
+
+    labels = {'site': 'site1', 'database': 'foo'}
+    assert REGISTRY.get_sample_value('pg253_first_backup', labels) is None
+    assert REGISTRY.get_sample_value('pg253_last_backup', labels) is None
+
+
+@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
+def test_add_backup_encrypted(_):
+    """Metrics contain information regarding the backups encryption"""
+    older = datetime.now() - timedelta(days=1)
+    now = datetime.now()
+    m = Metrics(9352)
+    m.set_backups('site1', [make_backup('foo', older)])
+    m.add_backup('site1', make_backup('foo', now, encrypted=True))
 
     metric_labels = {
+        'site': 'site1',
         'database': 'foo',
-        'date': current_time.strftime('%Y%m%d-%H%M'),
+        'date': now.strftime('%Y%m%d-%H%M'),
         'size': '10',
         'encrypted': 'true',
     }
+    assert REGISTRY.get_sample_value('pg253_backups', metric_labels) == now.timestamp()
+    labels = {'site': 'site1', 'database': 'foo'}
+    assert REGISTRY.get_sample_value('pg253_first_backup', labels) == older.timestamp()
+    assert REGISTRY.get_sample_value('pg253_last_backup', labels) == now.timestamp()
 
-    Metrics(mock_remote, 9352)
 
-    for metric in REGISTRY.collect():
-        print(metric)
-    assert REGISTRY.get_sample_value('pg253_backups', metric_labels) == current_time.timestamp()
+@patch('pg253.metrics.start_http_server', autospec=True, return_value=(None, None))
+def test_remove_site(_):
+    """All series of a removed site disappear, other sites are untouched"""
+    now = datetime.now()
+    m = Metrics(9352)
+    for site in ('site1', 'site2'):
+        m.set_backups(site, [make_backup('app', now)])
+        m.set_error(site, 'app', 0)
+        m.set_site_error(site, 0)
+
+    m.remove_site('site1')
+
+    assert REGISTRY.get_sample_value('pg253_last_backup', {'site': 'site1', 'database': 'app'}) \
+        is None
+    assert REGISTRY.get_sample_value('pg253_error', {'site': 'site1', 'database': 'app'}) is None
+    assert REGISTRY.get_sample_value('pg253_site_error', {'site': 'site1'}) is None
+    assert REGISTRY.get_sample_value('pg253_site_error', {'site': 'site2'}) == 0
+    # A re-added site starts from scratch
+    m.set_backups('site1', [make_backup('app', now)])
+    assert REGISTRY.get_sample_value('pg253_last_backup', {'site': 'site1', 'database': 'app'}) \
+        == now.timestamp()
